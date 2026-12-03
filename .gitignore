@@ -1,0 +1,9 @@
+build-termux/
+build-qemu-ndk/
+.gradle/
+build/
+*/build/
+local.properties
+*.apk
+*.ap_
+.DS_Store

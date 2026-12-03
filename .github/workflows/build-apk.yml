@@ -1,0 +1,90 @@
+name: Build WinDroid Emulator APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf automake libtool pkg-config gettext \
+            ninja-build meson python3 python3-pip \
+            bison flex cmake curl xz-utils
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK & NDK r26d
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages (API 34, NDK 26.3, CMake 3.22.1)
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
+
+      - name: Cache QEMU arm64 static dependencies
+        id: cache-qemu-deps
+        uses: actions/cache@v4
+        with:
+          path: /tmp/windroid-qemu-deps-arm64
+          key: qemu-deps-arm64-v1
+
+      - name: Build QEMU static dependencies for arm64-v8a
+        if: steps.cache-qemu-deps.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.3.11579264
+          QEMU_DEPS_PREFIX: /tmp/windroid-qemu-deps-arm64
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/build_qemu_deps_ndk.sh
+
+      - name: Cache compiled QEMU arm64 binaries
+        id: cache-qemu-bin
+        uses: actions/cache@v4
+        with:
+          path: android-app/src/main/jniLibs/arm64-v8a
+          key: qemu-8.2.7-arm64-v1
+
+      - name: Cross-compile QEMU 8.2.7 for Android arm64-v8a
+        if: steps.cache-qemu-bin.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.3.11579264
+          QEMU_DEPS_PREFIX: /tmp/windroid-qemu-deps-arm64
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/build_qemu_ndk.sh
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/26.3.11579264
+        run: |
+          gradle :android-app:assembleDebug --no-daemon
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WinDroid-Emulator-Debug-APK
+          path: android-app/build/outputs/apk/debug/android-app-debug.apk
+          if-no-files-found: error
